@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Случайный вопрос ЧГК</title>
+  <style>
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      max-width: 720px;
+      margin: 2rem auto;
+      padding: 0 1rem;
+      line-height: 1.55;
+      color: #222;
+    }
+    h1 { font-size: 1.4rem; margin-bottom: 1rem; }
+    button {
+      padding: 0.75rem 1.5rem;
+      font-size: 1rem;
+      cursor: pointer;
+      background: #2563eb;
+      color: #fff;
+      border: none;
+      border-radius: 6px;
+      transition: background 0.15s;
+    }
+    button:hover:not(:disabled) { background: #1d4ed8; }
+    button:disabled { background: #9ca3af; cursor: not-allowed; }
+    #counter { color: #666; font-size: 0.9rem; margin-left: 1rem; }
+
+    #card {
+      margin-top: 1.5rem;
+      padding: 1.25rem;
+      border: 1px solid #e5e7eb;
+      border-radius: 8px;
+      background: #fafafa;
+      display: none;
+    }
+    #question {
+      font-weight: 600;
+      font-size: 1.05rem;
+      white-space: pre-wrap;
+      margin-bottom: 1rem;
+    }
+    #images { margin: 1rem 0; }
+    #images img {
+      max-width: 100%;
+      border-radius: 6px;
+      border: 1px solid #ddd;
+      display: block;
+    }
+    details {
+      margin-top: 1rem;
+      cursor: pointer;
+    }
+    summary {
+      display: inline-block;
+      padding: 0.5rem 0.9rem;
+      background: #eef2ff;
+      color: #1e40af;
+      border-radius: 6px;
+      font-weight: 600;
+      user-select: none;
+    }
+    details[open] summary { margin-bottom: 0.75rem; }
+    .answer-field {
+      margin: 0.5rem 0;
+      padding: 0.5rem 0.75rem;
+      background: #fff;
+      border: 1px solid #e5e7eb;
+      border-radius: 6px;
+      white-space: pre-wrap;
+    }
+    .answer-field b { color: #111; }
+    .meta { font-size: 0.8rem; color: #888; margin-top: 0.75rem; }
+    #error { color: #b91c1c; margin-top: 1rem; }
+    #done { color: #047857; font-weight: 600; margin-top: 1rem; }
+  </style>
+</head>
+<body>
+
+  <h1>Случайный вопрос ЧГК</h1>
+
+  <button id="btn" disabled>Загрузка…</button>
+  <span id="counter"></span>
+
+  <div id="error"></div>
+  <div id="done" style="display:none;">
+    Все вопросы из базы закончились. Обновите страницу, чтобы начать заново.
+  </div>
+
+  <div id="card">
+    <div id="question"></div>
+    <div id="images"></div>
+
+    <details>
+      <summary>Показать ответ</summary>
+      <div id="answer-fields"></div>
+      <div class="meta" id="meta"></div>
+    </details>
+  </div>
+
+  <script>
+    const btn = document.getElementById('btn');
+    const counter = document.getElementById('counter');
+    const card = document.getElementById('card');
+    const questionEl = document.getElementById('question');
+    const imagesEl = document.getElementById('images');
+    const answerFieldsEl = document.getElementById('answer-fields');
+    const metaEl = document.getElementById('meta');
+    const errorEl = document.getElementById('error');
+    const doneEl = document.getElementById('done');
+
+    let allQuestions = [];        // весь массив из JSON
+    let remaining = [];           // индексы ещё не выпадавших вопросов
+    let currentDetails = null;    // ссылка на <details>, чтобы свернуть при новом вопросе
+
+    // ---- Загрузка JSON ----
+    async function loadData() {
+      try {
+        const resp = await fetch('questions.json', { cache: 'no-store' });
+        if (!resp.ok) throw new Error('HTTP ' + resp.status);
+        const data = await resp.json();
+        if (!Array.isArray(data) || data.length === 0) {
+          throw new Error('questions.json пуст или имеет неверный формат');
+        }
+        allQuestions = data;
+        resetPool();
+        btn.disabled = false;
+        btn.textContent = 'Получить вопрос';
+        updateCounter();
+      } catch (e) {
+        errorEl.textContent = 'Не удалось загрузить questions.json: ' + e.message +
+          '. Убедитесь, что страница открыта через локальный сервер.';
+        btn.textContent = 'Ошибка';
+      }
+    }
+
+    function resetPool() {
+      remaining = allQuestions.map((_, i) => i);
+    }
+
+    function updateCounter() {
+      counter.textContent = remaining.length > 0
+        ? `Осталось: ${remaining.length} из ${allQuestions.length}`
+        : `Все ${allQuestions.length} вопросов пройдены`;
+    }
+
+    // ---- Выбор случайного вопроса без повторов ----
+    function pickRandom() {
+      if (remaining.length === 0) return null;
+      const pos = Math.floor(Math.random() * remaining.length);
+      const idx = remaining[pos];
+      // убираем выбранный из пула (swap-remove)
+      remaining[pos] = remaining[remaining.length - 1];
+      remaining.pop();
+      return allQuestions[idx];
+    }
+
+    // ---- Отрисовка ----
+    function render(item) {
+      questionEl.textContent = item.question || '(без текста вопроса)';
+
+      // картинки (раздатка)
+      imagesEl.innerHTML = '';
+      if (Array.isArray(item.images) && item.images.length > 0) {
+        item.images.forEach(src => {
+          const img = document.createElement('img');
+          img.src = src;
+          img.alt = 'Раздаточный материал';
+          img.loading = 'lazy';
+          imagesEl.appendChild(img);
+        });
+      }
+
+      // ответ / зачёт / комментарий
+      answerFieldsEl.innerHTML = '';
+      const fields = [
+        ['Ответ', item.answer],
+        ['Зачёт', item.accept],
+        ['Комментарий', item.comment],
+      ];
+      let hasAny = false;
+      fields.forEach(([label, value]) => {
+        if (value && value.trim()) {
+          hasAny = true;
+          const div = document.createElement('div');
+          div.className = 'answer-field';
+          const b = document.createElement('b');
+          b.textContent = label + ': ';
+          div.appendChild(b);
+          div.appendChild(document.createTextNode(value));
+          answerFieldsEl.appendChild(div);
+        }
+      });
+      if (!hasAny) {
+        const div = document.createElement('div');
+        div.className = 'answer-field';
+        div.textContent = '(ответ отсутствует)';
+        answerFieldsEl.appendChild(div);
+      }
+
+      // мета: id и источник
+      metaEl.textContent = `id: ${item.id ?? '—'}` +
+        (item.source ? ` · источник: ${item.source}` : '');
+
+      // при новом вопросе спойлер закрываем
+      currentDetails = card.querySelector('details');
+      if (currentDetails) currentDetails.open = false;
+
+      card.style.display = 'block';
+    }
+
+    // ---- Обработчик кнопки ----
+    btn.addEventListener('click', () => {
+      errorEl.textContent = '';
+      const item = pickRandom();
+      if (!item) {
+        card.style.display = 'none';
+        doneEl.style.display = 'block';
+        btn.disabled = true;
+        updateCounter();
+        return;
+      }
+      render(item);
+      updateCounter();
+    });
+
+    loadData();
+  </script>
+</body>
+</html>
